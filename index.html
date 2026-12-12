@@ -230,10 +230,14 @@ h4{margin:18px 0 4px;font-size:14px}
         <label class="field">마이크 감도<input type="range" id="gate" min="0.002" max="0.05" step="0.001" value="0.01" data-save></label>
         <label class="field">화면 속도<input type="range" id="zoom" min="50" max="260" step="10" value="120" data-save></label>
       </div>
+      <label class="field" style="margin-top:10px">옥타브 표기<select id="octMode" data-save>
+        <option value="kr">노래방식 · 가온 도(C4) = 2옥 도</option>
+        <option value="sci">피아노식 · 가온 도(C4) = 4옥 도</option>
+      </select></label>
       <label class="check"><input type="checkbox" id="metro" data-save> 메트로놈 계속 켜기</label>
       <label class="check"><input type="checkbox" id="octIgnore" data-save> 옥타브 차이 무시 (남자 키를 여자가, 또는 반대로)</label>
       <label class="check"><input type="checkbox" id="aec" checked data-save> 스피커 가이드 소리 걸러내기 (에코 제거)</label>
-      <p class="note">스피커로 가이드를 같이 틀면 마이크가 피아노 소리를 잡을 수 있어요. 이어폰이 가장 정확합니다. 마이크 감도 바를 오른쪽으로 옮기면 작은 소음은 무시해요.<br>옥타브 표기: 1옥 도 = C3, 2옥 도 = C4(가온 도), 3옥 도 = C5.</p>
+      <p class="note">스피커로 가이드를 같이 틀면 마이크가 피아노 소리를 잡을 수 있어요. 이어폰이 가장 정확합니다. 마이크 감도 바를 오른쪽으로 옮기면 작은 소음은 무시해요.<br>옥타브 표기는 앱마다 달라요. 노래방식은 C3 = 1옥 도, 피아노식은 C3 = 3옥 도로 같은 음이에요.</p>
     </div>
   </aside>
 </div>
@@ -245,7 +249,8 @@ const NAMES = ['도','도#','레','레#','미','파','파#','솔','솔#','라','
 const LET = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const midiToHz = m => 440 * Math.pow(2, (m - 69) / 12);
 const hzToMidi = f => 69 + 12 * Math.log2(f / 440);
-const okOf = m => Math.floor(m / 12) - 3;                // 1옥 = C3 (노래방 표기)
+let OCT_OFF = 3;                                         // 노래방식 1옥 도 = C3, 피아노식이면 1
+const okOf = m => Math.floor(m / 12) - OCT_OFF;
 const okLabel = m => { m = Math.round(m); return `${okOf(m)}옥 ${NAMES[((m % 12) + 12) % 12]}`; };
 const sciLabel = m => { m = Math.round(m); return LET[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1); };
 
@@ -254,8 +259,8 @@ const MAJOR = [0,2,4,5,7,9,11,12];
 const EX = {
   major: { title:'도레미파솔라시도', desc:'한 옥타브 장음계', deg:MAJOR, syl:'도레미파솔라시도'.split(''), down:true, def:[48,48] },
   dore:  { title:'도레 도미 도파 … 도시 도도', desc:'도로 돌아오며 음 간격 넓히기', deg:[0,2,0,4,0,5,0,7,0,9,0,11,0,12], syl:'도레도미도파도솔도라도시도도'.split(''), down:false, def:[48,48] },
-  da:    { title:'다다다다다다다다 · 반음씩 올리기', desc:'1옥 도 키부터 한 키씩 올려 꼭대기 3옥 도까지', deg:MAJOR, syl:Array(8).fill('다'), down:true, def:[48,60] },
-  da2:   { title:'다 2옥타브 · 1옥 도 → 3옥 도', desc:'한 번에 두 옥타브 쭉 올라가기', deg:[0,2,4,5,7,9,11,12,14,16,17,19,21,23,24], syl:Array(15).fill('다'), down:true, def:[48,48] },
+  da:    { title:'다다다다다다다다 · 반음씩 올리기', desc:() => `${okLabel(48)} 키부터 한 키씩 올려 꼭대기 ${okLabel(72)}까지`, deg:MAJOR, syl:Array(8).fill('다'), down:true, def:[48,60] },
+  da2:   { title:() => `다 2옥타브 · ${okLabel(48)} → ${okLabel(72)}`, desc:'한 번에 두 옥타브 쭉 올라가기', deg:[0,2,4,5,7,9,11,12,14,16,17,19,21,23,24], syl:Array(15).fill('다'), down:true, def:[48,48] },
 };
 
 /* ---------- 상태 ---------- */
@@ -287,11 +292,23 @@ function fillRoots(sel){
 }
 fillRoots($('#rootStart')); fillRoots($('#rootEnd'));
 const exList = $('#exList');
-for (const [k, e] of Object.entries(EX)){
-  const l = document.createElement('label');
-  l.innerHTML = `<input type="radio" name="ex" value="${k}"><b>${e.title}</b><span>${e.desc}</span>`;
-  exList.appendChild(l);
+const txt = v => typeof v === 'function' ? v() : v;
+function renderEx(){
+  exList.innerHTML = '';
+  for (const [k, e] of Object.entries(EX)){
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="radio" name="ex" value="${k}"${k === S.ex ? ' checked' : ''}><b>${txt(e.title)}</b><span>${txt(e.desc)}</span>`;
+    exList.appendChild(l);
+  }
 }
+function relabelOctaves(){
+  OCT_OFF = $('#octMode').value === 'sci' ? 1 : 3;
+  for (const sel of [$('#rootStart'), $('#rootEnd')])
+    for (const o of sel.options) o.textContent = `${okLabel(+o.value)} (${sciLabel(+o.value)})`;
+  renderEx(); updateScaleInfo();
+  if (S.score) setScore(S.score.notes, S.score.name, null);
+}
+renderEx();
 exList.addEventListener('change', ev => {
   S.ex = ev.target.value; const e = EX[S.ex];
   $('#rootStart').value = e.def[0]; $('#rootEnd').value = e.def[1];
@@ -305,6 +322,7 @@ for (const [k, v] of Object.entries(saved)){
 }
 S.ex = EX[saved.ex] ? saved.ex : 'major';
 exList.querySelector(`input[value="${S.ex}"]`).checked = true;
+$('#octMode').addEventListener('change', relabelOctaves);
 if (!saved.rootStart){ $('#rootStart').value = EX[S.ex].def[0]; $('#rootEnd').value = EX[S.ex].def[1]; }
 $('#dir').disabled = !EX[S.ex].down;
 document.addEventListener('change', e => { if (e.target.hasAttribute && e.target.hasAttribute('data-save')) { saveSettings(); updateScaleInfo(); } });
@@ -477,7 +495,7 @@ async function startRun(){
     phrases = scorePhrases(); bpm = +$('#scoreBpm').value || 90; name = '악보: ' + (S.score ? S.score.name : '');
     if (!phrases.length){ alert('먼저 악보를 불러와 주세요.'); return; }
   } else {
-    phrases = scalePhrases(); bpm = +$('#scaleBpm').value || 90; name = EX[S.ex].title;
+    phrases = scalePhrases(); bpm = +$('#scaleBpm').value || 90; name = txt(EX[S.ex].title);
   }
   const mode = $('#guideMode').value;
   const tl = buildTimeline(phrases, bpm, mode);
@@ -701,7 +719,7 @@ const KOR = { '도':0, '레':2, '미':4, '파':5, '솔':7, '라':9, '시':11 };
 function parseDur(s){ if (!s) return null; if (s.includes('/')){ const [a, b] = s.split('/'); return +a / +b; } return +s; }
 function parseText(src){
   let bpm = null, prevMidi = null; const notes = [], bad = [];
-  for (let line of src.split('\n')){
+  for (let line of src.split(/\r?\n/)){
     line = line.replace(/\/\/.*$/, '');
     const mm = line.match(/^\s*(bpm|템포|tempo)\s*[=:]?\s*(\d+)/i);
     if (mm){ bpm = +mm[2]; continue; }
@@ -1041,7 +1059,7 @@ function draw(){
   }
 }
 $('#runInfo').textContent = IDLE_INFO;
-updateScaleInfo();
+relabelOctaves();
 if ($('#scoreText').value.trim()) parseFromText(true);
 loop();
 window.VP = { S, initAudio, parseText, parseMusicXML, parseMidi };   // 디버그용
