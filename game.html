@@ -44,6 +44,11 @@ input[type=range]{accent-color:var(--acc)}
 .res div{background:var(--bg);border-radius:12px;padding:10px;text-align:center}
 .res b{display:block;font-size:22px}
 .res span{font-size:12px;color:var(--mute)}
+.stlist{max-height:38vh;overflow:auto;margin-top:10px;border-top:1px solid var(--line)}
+.stlist div{display:flex;gap:8px;align-items:center;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.stlist .n{color:var(--mute);min-width:74px}
+.stlist .nm{flex:1;font-size:13px}
+.stlist b{font-size:17px;font-variant-numeric:tabular-nums}
 .note{font-size:12px;color:var(--mute);margin-top:12px;line-height:1.5}
 a{color:var(--acc)}
 </style>
@@ -57,6 +62,7 @@ a{color:var(--acc)}
   <div class="sp stage" id="hStage"></div>
   <div id="hHearts"></div>
   <button class="btn" id="pauseBtn">Ⅱ</button>
+  <button class="btn" id="stopBtn">■</button>
 </div>
 
 <div class="overlay" id="menu">
@@ -76,6 +82,7 @@ a{color:var(--acc)}
     <div class="sec">스케일 (고른 것이 순서대로 나와요)</div>
     <div class="chips" id="chips"></div>
     <label class="check"><input type="checkbox" id="mixDore" checked data-save> 중간중간 <b>도레 도미 도파 … 도도</b> 넣기</label>
+    <label class="check"><input type="checkbox" id="endless" checked data-save> 끝 옥타브까지 가면 처음부터 계속 이어가기 (■ 누를 때까지)</label>
     <label class="check"><input type="checkbox" id="guide" checked data-save> 가이드 음 들려주기</label>
     <label class="check"><input type="checkbox" id="octIgnore" data-save> 옥타브 차이 무시 (한 옥타브 위·아래로 불러도 인정)</label>
     <label class="check"><input type="checkbox" id="hearts" data-save> 도전 모드 (하트 3개, 다 잃으면 끝)</label>
@@ -103,6 +110,7 @@ a{color:var(--acc)}
       <div><b id="rCombo">0</b><span>최고 콤보</span></div>
     </div>
     <div class="note" id="rDetail"></div>
+    <div class="stlist" id="rStages"></div>
     <div class="row">
       <button class="btn primary" id="againBtn">다시 하기</button>
       <button class="btn" id="menuBtn">설정</button>
@@ -239,19 +247,23 @@ function sfx(kind){
 
 /* ---------- 게임 만들기 ---------- */
 function buildCourse(){
+  const c = { walls:[], stages:[], end:0, spb:60 / +$('#bpm').value, cycles:0 };
+  addCycle(c, 3.2);                                       // 3.2초 준비 시간 뒤 시작
+  return c;
+}
+// 시작~끝 옥타브를 한 바퀴 도는 코스를 이어 붙임 (끝없이 모드면 계속 추가)
+function addCycle(c, t){
   const a = +$('#octFrom').value, b = +$('#octTo').value, step = a <= b ? 1 : -1;
   const chosen = SCALES.filter(s => $('#sc_' + s.id).checked);
   if (!chosen.length) chosen.push(SCALES[0]);
-  const spb = 60 / +$('#bpm').value;
-  const walls = [], stages = [];
-  let t = 3.2;                                            // 준비 시간
+  const spb = c.spb, walls = c.walls, stages = c.stages, w0 = walls.length, s0 = stages.length;
   for (let o = a; step > 0 ? o <= b : o >= b; o += step){
     const root = (o + OCT_OFF) * 12;
     const list = [];
     chosen.forEach((s, i) => { list.push(s); if ($('#mixDore').checked && i % 2 === 1) list.push(DORE); });
     if ($('#mixDore').checked && chosen.length < 2) list.push(DORE);
     list.forEach(s => {
-      stages.push({ t, name:`${o}옥타브 · ${s.name}`, cue:root + s.deg[0] });
+      stages.push({ t, num:stages.length + 1, name:`${o}옥타브 · ${s.name}`, cue:root + s.deg[0] });
       t += 2 * spb;                                       // 스테이지 사이 쉬는 2박 (첫 음 미리 듣기)
       s.deg.forEach((d, i) => {
         const last = i === s.deg.length - 1;
@@ -261,7 +273,16 @@ function buildCourse(){
       t += spb;
     });
   }
-  return { walls, stages, end:t + 1, spb };
+  c.end = t; c.cycles++;
+  if (G.on && $('#guide').checked) scheduleGuide(walls.slice(w0), stages.slice(s0), c.spb);
+}
+function scheduleGuide(walls, stages, spb){
+  walls.forEach(w => tone(w.midi, G.t0 + w.t, w.dur * 0.9));
+  stages.forEach(s => tone(s.cue, G.t0 + s.t, spb * 1.6, 0.12));
+}
+function stageScore(i){
+  const ws = G.course.walls.filter(w => w.stage === i && w.state);
+  return ws.length ? { pct:Math.round(ws.filter(w => w.state === 1).length / ws.length * 100), done:ws.length, all:G.course.walls.filter(w => w.stage === i).length } : null;
 }
 
 /* ---------- 화면 ---------- */
@@ -299,10 +320,7 @@ async function startGame(){
   const ms = c.walls.map(w => w.midi);
   G.view = { lo:Math.min(...ms.slice(0, 8)) - 3, hi:Math.max(...ms.slice(0, 8)) + 3 };
   // 가이드 음: 벽이 공에 닿을 때 그 음을 같이 들려줌
-  if ($('#guide').checked){
-    c.walls.forEach(w => tone(w.midi, G.t0 + w.t, w.dur * 0.9));
-    c.stages.forEach(s => tone(s.cue, G.t0 + s.t, c.spb * 1.6, 0.12));
-  }
+  if ($('#guide').checked) scheduleGuide(c.walls, c.stages, c.spb);
   A.out.gain.cancelScheduledValues(A.ctx.currentTime); A.out.gain.value = 0.5;
   $('#menu').hidden = true; $('#endBox').hidden = true; $('#hud').hidden = false;
   keepAwake(true); updateHud();
@@ -312,8 +330,12 @@ function endGame(clear){
   G.on = false; keepAwake(false);
   if (A.ctx){ A.out.gain.cancelScheduledValues(A.ctx.currentTime); A.out.gain.setValueAtTime(0, A.ctx.currentTime); }
   const total = G.pass + G.hit;
-  $('#endTitle').textContent = clear ? '완주! 🎉' : '게임 오버';
-  $('#rScore').textContent = G.score; $('#rPass').textContent = `${G.pass}/${G.course.walls.length}`; $('#rCombo').textContent = G.best;
+  $('#endTitle').textContent = clear === 'done' ? '완주! 🎉' : clear ? '결과' : '게임 오버';
+  $('#rScore').textContent = G.score; $('#rPass').textContent = `${G.pass}/${total}`; $('#rCombo').textContent = G.best;
+  $('#rStages').innerHTML = G.course.stages.map((st, i) => {
+    const r = stageScore(i); if (!r) return '';
+    return `<div><span class="n">스테이지 ${st.num}</span><span class="nm">${st.name}${r.done < r.all ? ' (중간까지)' : ''}</span><b style="color:${r.pct >= 80 ? 'var(--good)' : r.pct >= 50 ? 'var(--acc)' : 'var(--bad)'}">${r.pct}점</b></div>`;
+  }).join('');
   const acc = total ? Math.round(G.pass / total * 100) : 0;
   const miss = {};
   G.course.walls.forEach(w => { if (w.state === 2){ const k = okLabel(w.midi); miss[k] = (miss[k] || 0) + 1; } });
@@ -343,6 +365,7 @@ $('#pauseBtn').onclick = () => {
   if (!G.paused){ G.pt = now(); G.paused = true; A.ctx.suspend(); $('#pauseBtn').textContent = '▶'; }
   else { A.ctx.resume().then(() => { G.t0 = A.ctx.currentTime - G.pt; G.paused = false; $('#pauseBtn').textContent = 'Ⅱ'; }); }
 };
+$('#stopBtn').onclick = () => { if (!G.on) return; if (G.paused){ A.ctx.resume(); G.paused = false; $('#pauseBtn').textContent = 'Ⅱ'; } endGame(true); };
 $('#testBtn').onclick = async () => {
   try { await initAudio(); } catch(e){ alert('마이크를 쓸 수 없어요: ' + e.message); return; }
   G.test = !G.test; $('#testBtn').textContent = G.test ? '■ 확인 끝' : '🎤 내 음 확인';
@@ -376,7 +399,11 @@ function update(dt){
   if (G.ballM != null) G.ballM = Math.max(G.view.lo - 2, Math.min(G.view.hi + 2, G.ballM));
   // 스테이지 표시
   const si = c.stages.findIndex((s, i) => s.t <= t && (!c.stages[i + 1] || c.stages[i + 1].t > t));
-  if (si !== G.stageIdx && si >= 0){ G.stageIdx = si; G.banner = { text:c.stages[si].name, t0:t }; $('#hStage').textContent = c.stages[si].name; }
+  if (si !== G.stageIdx && si >= 0){
+    const prev = G.stageIdx >= 0 ? stageScore(G.stageIdx) : null;
+    G.banner = { text:`스테이지 ${c.stages[si].num}`, sub:c.stages[si].name, prev: prev ? `스테이지 ${c.stages[G.stageIdx].num} · ${prev.pct}점` : null, pct: prev && prev.pct, t0:t };
+    G.stageIdx = si; $('#hStage').textContent = `스테이지 ${c.stages[si].num} · ${c.stages[si].name}`;
+  }
   // 판정: 벽 가운데가 공을 지나는 순간
   const tol = +$('#tol').value;
   c.walls.forEach(w => {
@@ -394,7 +421,8 @@ function update(dt){
     }
     updateHud();
   });
-  if (t > c.end) endGame(true);
+  if ($('#endless').checked){ if (c.end - t < 15) addCycle(c, c.end); }
+  else if (t > c.end + 1) endGame('done');
   // 꼬리
   if (G.ballM != null){ G.trail.push({ x:ballX(), m:G.ballM, a:1 }); if (G.trail.length > 26) G.trail.shift(); }
   G.trail.forEach(p => p.x -= speed() * dt);
@@ -474,10 +502,15 @@ function draw(dt){
   // 스테이지 배너
   if (G.on && G.banner){
     const age = t - G.banner.t0;
-    if (age < 2.2){
-      g.globalAlpha = Math.min(1, age * 4, (2.2 - age) * 2);
-      g.fillStyle = 'rgba(13,15,26,.75)'; rr(W / 2 - 170, H * 0.28 - 30, 340, 60, 16); g.fill();
-      g.fillStyle = '#ffd36b'; g.font = '800 20px system-ui'; g.textAlign = 'center'; g.fillText(G.banner.text, W / 2, H * 0.28);
+    if (age < 2.6){
+      const B = G.banner, bw = Math.min(W - 24, 360), bh = B.prev ? 104 : 74, by0 = H * 0.24;
+      g.globalAlpha = Math.min(1, age * 4, (2.6 - age) * 2);
+      g.fillStyle = 'rgba(13,15,26,.8)'; rr(W / 2 - bw / 2, by0 - 34, bw, bh, 16); g.fill();
+      g.textAlign = 'center';
+      if (B.prev){ g.fillStyle = B.pct >= 80 ? '#4fe0a0' : B.pct >= 50 ? '#ffd36b' : '#ff5f7a'; g.font = '800 18px system-ui'; g.fillText(B.prev, W / 2, by0 - 12); }
+      const yy = B.prev ? by0 + 20 : by0;
+      g.fillStyle = '#ffd36b'; g.font = '800 22px system-ui'; g.fillText(B.text, W / 2, yy - 6);
+      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '600 14px system-ui'; g.fillText(B.sub, W / 2, yy + 18);
       g.globalAlpha = 1;
     }
   }
