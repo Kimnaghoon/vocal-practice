@@ -151,6 +151,7 @@ function saveSettings(){
   const o = {};
   document.querySelectorAll('[data-save]').forEach(el => o[el.id] = el.type === 'checkbox' ? el.checked : el.value);
   o.scales = SCALES.filter(s => $('#sc_' + s.id).checked).map(s => s.id);
+  o.v = 2;
   localStorage.setItem(SKEY, JSON.stringify(o));
 }
 function fillOct(){
@@ -175,7 +176,7 @@ function rangeInfo(){
     if (el.type === 'checkbox') el.checked = v; else el.value = v;
   }
   fillOct();
-  $('#octFrom').value = saved.octFrom || '1'; $('#octTo').value = saved.octTo || (OCT_OFF === 3 ? '2' : '3');
+  $('#octFrom').value = saved.octFrom || '1'; $('#octTo').value = (saved.v === 2 && saved.octTo) || '3';   // 기본 끝 옥타브 3 (예전 저장값은 한 번 3으로 맞춤)
   rangeInfo();
   document.addEventListener('change', e => { if (e.target.closest('#menu')){ rangeInfo(); saveSettings(); } });
   $('#best').textContent = localStorage.getItem('vp_game_best') || '-';
