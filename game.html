@@ -49,6 +49,11 @@ input[type=range]{accent-color:var(--acc)}
 .stlist .n{color:var(--mute);min-width:74px}
 .stlist .nm{flex:1;font-size:13px}
 .stlist b{font-size:17px;font-variant-numeric:tabular-nums}
+.btn.big{width:100%;margin-top:14px;padding:15px;font-size:18px;border-radius:14px}
+details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+details.more summary{cursor:pointer;color:var(--mute);font-size:14px;padding:4px 0;list-style:none}
+details.more summary::-webkit-details-marker{display:none}
+details.more[open] summary{margin-bottom:10px}
 .note{font-size:12px;color:var(--mute);margin-top:12px;line-height:1.5}
 a{color:var(--acc)}
 </style>
@@ -68,35 +73,38 @@ a{color:var(--acc)}
 <div class="overlay" id="menu">
   <div class="card">
     <h1>🎤 음정 피하기</h1>
-    <p>목소리 높이로 공을 움직여 벽 틈(목표 음)을 통과하세요. 높게 부르면 올라가고, 낮게 부르면 내려가요. 이어폰을 끼면 더 정확해요.</p>
+    <p>목소리로 공을 움직여 벽 틈을 통과하세요. 높게 부르면 올라가고, 낮게 부르면 내려가요.</p>
     <div class="grid">
       <label class="f">시작 옥타브<select id="octFrom" data-save></select></label>
       <label class="f">끝 옥타브<select id="octTo" data-save></select></label>
-      <label class="f">속도<select id="bpm" data-save>
-        <option value="60">느리게 (60)</option><option value="75">조금 느리게 (75)</option><option value="90" selected>보통 (90)</option><option value="110">빠르게 (110)</option><option value="130">아주 빠르게 (130)</option>
-      </select></label>
-      <label class="f">틈 크기<select id="tol" data-save>
-        <option value="1">넓게 (±1음)</option><option value="0.6" selected>보통 (±반음 조금 넘게)</option><option value="0.35">좁게 (±1/3음)</option>
-      </select></label>
     </div>
-    <div class="sec">스케일 (고른 것이 순서대로 나와요)</div>
-    <div class="chips" id="chips"></div>
-    <label class="check"><input type="checkbox" id="mixDore" checked data-save> 중간중간 <b>도레 도미 도파 … 도도</b> 넣기</label>
-    <label class="check"><input type="checkbox" id="endless" checked data-save> 끝 옥타브까지 가면 처음부터 계속 이어가기 (■ 누를 때까지)</label>
-    <label class="check"><input type="checkbox" id="guide" checked data-save> 가이드 음 들려주기</label>
-    <label class="check"><input type="checkbox" id="octIgnore" data-save> 옥타브 차이 무시 (한 옥타브 위·아래로 불러도 인정)</label>
-    <label class="check"><input type="checkbox" id="hearts" data-save> 도전 모드 (하트 3개, 다 잃으면 끝)</label>
-    <div class="grid" style="margin-top:8px">
-      <label class="f">옥타브 표기<select id="octMode" data-save>
-        <option value="kr">노래방식 · C3 = 1옥 도</option><option value="sci">피아노식 · C3 = 3옥 도</option>
-      </select></label>
-      <label class="f">마이크 감도<input type="range" id="gate" min="0.002" max="0.05" step="0.001" value="0.01" data-save></label>
-    </div>
-    <div class="row">
-      <button class="btn primary" id="startBtn">▶ 시작</button>
-      <button class="btn" id="testBtn">🎤 내 음 확인</button>
-    </div>
+    <button class="btn primary big" id="startBtn">▶ 시작</button>
     <div class="note" id="rangeInfo"></div>
+    <details class="more">
+      <summary>⚙️ 세부 설정</summary>
+      <div class="grid">
+        <label class="f">속도<select id="bpm" data-save>
+          <option value="60">느리게 (60)</option><option value="75">조금 느리게 (75)</option><option value="90" selected>보통 (90)</option><option value="110">빠르게 (110)</option><option value="130">아주 빠르게 (130)</option>
+        </select></label>
+        <label class="f">틈 크기<select id="tol" data-save>
+          <option value="1">넓게 (±1음)</option><option value="0.6" selected>보통 (±반음 조금 넘게)</option><option value="0.35">좁게 (±1/3음)</option>
+        </select></label>
+      </div>
+      <div class="sec">스케일 (고른 것이 순서대로 나와요)</div>
+      <div class="chips" id="chips"></div>
+      <label class="check"><input type="checkbox" id="mixDore" checked data-save> 중간중간 <b>도레 도미 도파 … 도도</b> 넣기</label>
+      <label class="check"><input type="checkbox" id="endless" checked data-save> 끝 옥타브까지 가면 처음부터 계속 이어가기 (■ 누를 때까지)</label>
+      <label class="check"><input type="checkbox" id="guide" checked data-save> 가이드 음 들려주기</label>
+      <label class="check"><input type="checkbox" id="octIgnore" data-save> 옥타브 차이 무시 (한 옥타브 위·아래로 불러도 인정)</label>
+      <label class="check"><input type="checkbox" id="hearts" data-save> 도전 모드 (하트 3개, 다 잃으면 끝)</label>
+      <div class="grid" style="margin-top:8px">
+        <label class="f">옥타브 표기<select id="octMode" data-save>
+          <option value="kr">노래방식 · C3 = 1옥 도</option><option value="sci">피아노식 · C3 = 3옥 도</option>
+        </select></label>
+        <label class="f">마이크 감도<input type="range" id="gate" min="0.002" max="0.05" step="0.001" value="0.01" data-save></label>
+      </div>
+      <button class="btn" id="testBtn" style="width:100%;margin-top:10px">🎤 내 음 확인</button>
+    </details>
     <div class="note">최고 기록: <span id="best">-</span> · <a href="./">보컬 연습 앱으로</a></div>
   </div>
 </div>
