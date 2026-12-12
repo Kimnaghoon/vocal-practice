@@ -54,6 +54,11 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 details.more summary{cursor:pointer;color:var(--mute);font-size:14px;padding:4px 0;list-style:none}
 details.more summary::-webkit-details-marker{display:none}
 details.more[open] summary{margin-bottom:10px}
+.meter{position:relative;height:22px;border-radius:11px;background:#0b0d18;border:1px solid var(--line);overflow:hidden;margin:14px 0 8px}
+.meter .lv{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,#4fe0a0,#ffd36b);transition:width .06s}
+.meter .th{position:absolute;top:-2px;bottom:-2px;width:3px;background:#ff5f7a;left:0}
+.cnote{text-align:center;font-size:34px;font-weight:800;min-height:46px;margin:4px 0 6px}
+#cStep{font-size:16px;color:#fff;min-height:48px}
 .note{font-size:12px;color:var(--mute);margin-top:12px;line-height:1.5}
 a{color:var(--acc)}
 </style>
@@ -99,6 +104,21 @@ a{color:var(--acc)}
       <button class="btn" id="testBtn" style="width:100%;margin-top:10px">🎤 내 음 확인</button>
     </details>
     <div class="note">최고 기록: <span id="best">-</span> · <a href="./">보컬 연습 앱으로</a></div>
+  </div>
+</div>
+
+<div class="overlay" id="calib" hidden>
+  <div class="card">
+    <h1>🎤 마이크 맞추기</h1>
+    <p id="cStep">준비 중…</p>
+    <div class="meter"><div class="lv" id="cLv"></div><div class="th" id="cTh"></div></div>
+    <div class="cnote" id="cNote">-</div>
+    <div id="cDone" hidden>
+      <label class="f">감도 (오른쪽일수록 작은 소리도 잡아요)<input type="range" id="cGate" min="0" max="100" step="1"></label>
+      <button class="btn primary big" id="cGo">▶ 게임 시작</button>
+      <button class="btn" id="cRedo" style="width:100%;margin-top:8px">다시 맞추기</button>
+    </div>
+    <button class="btn" id="cSkip" style="width:100%;margin-top:10px" hidden>지난번 설정으로 바로 시작</button>
   </div>
 </div>
 
@@ -183,7 +203,7 @@ function rangeInfo(){
 })();
 
 /* ---------- 오디오 / 음정 검출 ---------- */
-const A = { ctx:null, an:null, buf:null, stream:null, raw:[], pitch:null, level:0 };
+const A = { ctx:null, an:null, buf:null, stream:null, raw:[], pitch:null, level:0, gate:+(localStorage.getItem('vp_game_gate') || 0.008) };
 async function initAudio(){
   if (!A.ctx){
     A.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -202,7 +222,7 @@ function yin(x, sr){
   const N = x.length; let rms = 0;
   for (let i = 0; i < N; i++) rms += x[i] * x[i];
   rms = Math.sqrt(rms / N); A.level = rms;
-  if (rms < 0.008) return -1;
+  if (rms < A.gate) return -1;
   const W = N >> 1, tMin = Math.max(2, Math.floor(sr / 2200)), tMax = Math.min(W - 2, Math.floor(sr / 50));
   if (!YD || YD.length !== W) YD = new Float32Array(W);
   const d = YD;
@@ -357,7 +377,64 @@ async function keepAwake(on){
   } catch(e){}
 }
 
-$('#startBtn').onclick = startGame;
+$('#startBtn').onclick = openCalib;
+/* ---------- 마이크 맞추기 (시작 전) ---------- */
+// 감도 슬라이더 0~100 ↔ 문턱값 (로그 눈금, 0.06 ~ 0.001)
+const gateToPos = g => Math.round((Math.log(0.06) - Math.log(g)) / (Math.log(0.06) - Math.log(0.001)) * 100);
+const posToGate = p => Math.exp(Math.log(0.06) - p / 100 * (Math.log(0.06) - Math.log(0.001)));
+const lvPos = l => Math.max(0, Math.min(100, (Math.log(Math.max(l, 1e-4)) - Math.log(1e-4)) / (Math.log(0.3) - Math.log(1e-4)) * 100));
+let CAL = null;
+async function openCalib(){
+  try { await initAudio(); }
+  catch(e){ alert('마이크를 쓸 수 없어요: ' + e.message + '\n주소창의 마이크 권한을 허용해 주세요.'); return; }
+  saveSettings();
+  $('#menu').hidden = true; $('#calib').hidden = false;
+  $('#cSkip').hidden = !localStorage.getItem('vp_game_gate');
+  runCalib();
+}
+function runCalib(){
+  $('#cDone').hidden = true;
+  const quiet = [], voice = [];
+  CAL = { phase:'quiet', t0:performance.now(), quiet, voice };
+  $('#cStep').innerHTML = '1단계: <b>조용히</b> 2초만 기다려 주세요 🤫';
+}
+function calibTick(){
+  if (!CAL || $('#calib').hidden) return;
+  const l = A.level || 0, el = (performance.now() - CAL.t0) / 1000;
+  $('#cLv').style.width = lvPos(l) + '%';
+  $('#cTh').style.left = lvPos(A.gate) + '%';
+  $('#cNote').textContent = A.pitch != null ? okLabel(Math.round(A.pitch)) : '-';
+  if (CAL.phase === 'quiet'){
+    if (el > 0.3) CAL.quiet.push(l);
+    if (el > 2.3){ CAL.phase = 'voice'; CAL.t0 = performance.now(); $('#cStep').innerHTML = '2단계: 편한 음으로 <b>"아~"</b> 길게 3초 불러 주세요 🎵'; }
+  } else if (CAL.phase === 'voice'){
+    if (el > 0.4) CAL.voice.push(l);
+    if (el > 3.4) finishCalib();
+  }
+}
+function pct(a, p){ const v = a.slice().sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.floor(v.length * p))] : 0; }
+function finishCalib(){
+  const noise = pct(CAL.quiet, 0.9), voice = pct(CAL.voice, 0.5);
+  CAL.phase = 'done';
+  let g;
+  if (voice < noise * 2){
+    // 목소리와 잡음 차이가 작음 → 잡음 바로 위로
+    g = noise * 1.6;
+    $('#cStep').innerHTML = '주변 소리가 커서 목소리와 잘 구분이 안 돼요. 조용한 곳이나 이어폰 마이크를 쓰면 좋아요. 아래에서 감도를 조절할 수 있어요.';
+  } else {
+    g = Math.sqrt(noise * voice);                         // 잡음과 목소리 사이 (로그 기준 가운데)
+    g = Math.max(noise * 2, Math.min(g, voice * 0.35));
+    $('#cStep').innerHTML = '다 됐어요! ✅ 소리를 내면 막대가 <b style="color:#ff5f7a">빨간 선</b>을 넘고, 조용하면 아래에 있어야 해요.';
+  }
+  setGate(Math.max(0.001, Math.min(0.06, g)));
+  $('#cGate').value = gateToPos(A.gate);
+  $('#cDone').hidden = false;
+}
+function setGate(g){ A.gate = g; localStorage.setItem('vp_game_gate', g.toFixed(5)); }
+$('#cGate').oninput = e => setGate(posToGate(+e.target.value));
+$('#cRedo').onclick = runCalib;
+$('#cGo').onclick = $('#cSkip').onclick = () => { CAL = null; $('#calib').hidden = true; startGame(); };
+setInterval(calibTick, 50);
 $('#againBtn').onclick = startGame;
 $('#menuBtn').onclick = () => { $('#endBox').hidden = true; $('#menu').hidden = false; };
 $('#pauseBtn').onclick = () => {
