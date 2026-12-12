@@ -206,6 +206,24 @@ h4{margin:18px 0 4px;font-size:14px}
       </div>
       <div class="info" id="scoreInfo">악보를 불러오면 여기 음역과 음 개수가 나와요.</div>
       <div class="sep"></div>
+      <label class="check"><input type="checkbox" id="loopOn"> 구간 반복</label>
+      <div id="loopBox" hidden>
+        <div class="grid">
+          <label class="field">시작 마디<input type="number" id="loopStart" value="1" min="1"></label>
+          <label class="field">길이 (마디)<input type="number" id="loopLen" value="4" min="1" max="64"></label>
+        </div>
+        <div class="row">
+          <button class="btn" data-loop="-1">◀ 앞으로</button>
+          <button class="btn" data-loop="1">뒤로 ▶</button>
+          <button class="btn" data-looplen="-1">− 짧게</button>
+          <button class="btn" data-looplen="1">+ 길게</button>
+        </div>
+        <label class="field">반복 횟수<select id="loopRep" data-save>
+          <option value="3">3번</option><option value="5" selected>5번</option><option value="10">10번</option><option value="99">정지할 때까지</option>
+        </select></label>
+        <div class="info" id="loopInfo"></div>
+      </div>
+      <div class="sep"></div>
       <div class="field">반주 파일 (MR · mp3 · m4a 등)
         <input type="file" id="mrFile" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg">
       </div>
@@ -511,13 +529,27 @@ function scalePhrases(){
 function scorePhrases(){
   if (!S.score || !S.score.notes.length) return [];
   const tr = +$('#transpose').value || 0;
-  const notes = S.score.notes.map(n => ({ midi: n.midi == null ? null : n.midi + tr, dur:n.dur, syl:n.syl }));
+  let notes = S.score.notes.map(n => ({ midi: n.midi == null ? null : n.midi + tr, dur:n.dur, syl:n.syl }));
+  if ($('#loopOn').checked){
+    const r = loopRange(), reps = +$('#loopRep').value || 5, sec = [];
+    let t = 0;
+    for (const n of notes){            // 구간 [b0, b1) 안의 음만, 경계에 걸친 음은 잘라서
+      const s0 = Math.max(t, r.b0), s1 = Math.min(t + n.dur, r.b1);
+      if (s1 > s0) sec.push({ ...n, dur:s1 - s0, midi: s0 > t ? null : n.midi });
+      t += n.dur;
+    }
+    notes = [];
+    for (let k = 0; k < reps; k++) notes.push({ midi:null, dur:BAR, lead:true }, ...sec.map(n => ({ ...n })));
+    S.loop = { ...r, reps, lead:BAR };
+  } else S.loop = null;
   // 8박 이상 모이면 쉼표/긴 음에서 끊기 (결과를 구간별로 보여주기 위해)
   const phrases = []; let cur = [], beats = 0, start = 0;
-  const push = () => { if (cur.some(n => n.midi != null)) phrases.push({ label:`${Math.floor(start / 4) + 1}마디~`, notes:cur }); cur = []; start += beats; beats = 0; };
+  // 쉼표만 있는 덩어리는 버리지 않고 다음 프레이즈 앞에 붙여 원곡 타이밍을 유지
+  const push = () => { if (!cur.some(n => n.midi != null)) return; phrases.push({ label: S.loop ? `${S.loop.a}마디~ ${Math.floor(start / ((S.loop.b1 - S.loop.b0) + S.loop.lead)) + 1}회째` : `${Math.floor(start / 4) + 1}마디~`, notes:cur }); cur = []; start += beats; beats = 0; };
   notes.forEach(n => {
     cur.push(n); beats += n.dur;
-    if ((beats >= 8 && (n.midi == null || n.dur >= 1)) || beats >= 16) push();
+    if (S.loop && n.lead && cur.length > 1){ cur.pop(); beats -= n.dur; push(); cur = [n]; beats = n.dur; return; }
+    if (!S.loop && ((beats >= 8 && (n.midi == null || n.dur >= 1)) || beats >= 16)) push();
   });
   push();
   const first = phrases[0] && phrases[0].notes.find(n => n.midi != null);
@@ -576,16 +608,27 @@ async function startRun(){
   const tl = buildTimeline(phrases, bpm, mode);
   const bus = S.ctx.createGain(); bus.gain.value = +$('#guideVol').value; bus.connect(S.ctx.destination);
   let t0 = S.ctx.currentTime + 0.3;
+  const first = tl.labels[0].t;                         // 악보(또는 구간 반복의 첫 준비 마디)가 시작하는 타임라인 시각
+  const off = parseTime($('#mrOffset').value);
   if (mr){
-    const first = tl.labels[0].t;                       // 악보 첫 음이 나오는 타임라인 시각
-    const off = parseTime($('#mrOffset').value);
-    const intro = $('#mrIntro').checked;
-    let bufStart = intro ? 0 : Math.max(0, off - first);
-    if (off - bufStart > first) t0 += off - bufStart - first;   // 전주가 길면 악보 시작을 미룸
-    const when = t0 + first - (off - bufStart);
     MR.gain = S.ctx.createGain(); MR.gain.gain.value = +$('#mrVol').value; MR.gain.connect(S.ctx.destination);
-    MR.src = S.ctx.createBufferSource(); MR.src.buffer = mr; MR.src.connect(MR.gain);
-    MR.src.start(when, bufStart);
+    const play = (when, from, dur) => {
+      if (from < 0){ when -= from; dur += from; from = 0; }
+      if (dur <= 0 || from >= mr.duration) return;
+      const src = S.ctx.createBufferSource(); src.buffer = mr; src.connect(MR.gain);
+      src.start(when, from, dur); MR.srcs.push(src);
+    };
+    if (S.loop){
+      const L = S.loop, repBeats = L.lead + (L.b1 - L.b0);
+      for (let k = 0; k < L.reps; k++)
+        play(t0 + first + k * repBeats * tl.spb, off + (L.b0 - L.lead) * tl.spb, repBeats * tl.spb + 0.05);
+      for (let i = 0; i < 4; i++) click(t0 + i * tl.spb, bus, i === 0);
+    } else {
+      const intro = $('#mrIntro').checked;
+      let bufStart = intro ? 0 : Math.max(0, off - first);
+      if (off - bufStart > first) t0 += off - bufStart - first;   // 전주가 길면 악보 시작을 미룸
+      play(t0 + first - (off - bufStart), bufStart, mr.duration);
+    }
   } else for (let i = 0; i < 4; i++) click(t0 + i * tl.spb, bus, i === 0);
   if ($('#metro').checked) for (let b = 4; b * tl.spb < tl.total; b++) click(t0 + b * tl.spb, bus, false);
   tl.ev.forEach(e => { if (e.guide && e.midis) e.midis.forEach(m => tone(m, t0 + e.t0, e.t1 - e.t0, bus, 0.14)); });
@@ -601,7 +644,7 @@ async function startRun(){
 function stopRun(showResult){
   const R = S.run; if (!R) return;
   try { R.bus.disconnect(); } catch(e){}
-  if (MR.src){ try { MR.src.stop(); } catch(e){} MR.src = null; }
+  MR.srcs.forEach(src => { try { src.stop(); } catch(e){} }); MR.srcs = [];
   if (MR.gain){ try { MR.gain.disconnect(); } catch(e){} MR.gain = null; }
   S.run = null; keepAwake(false);
   $('#startBtn').disabled = false; $('#stopBtn').disabled = true; $('#prog').style.width = '0';
@@ -717,7 +760,12 @@ const dbDel = id => dbTx('readwrite', s => s.delete(id));
 const dbAll = () => dbTx('readonly', s => s.getAll());
 
 /* ---------- 반주 (MR) ---------- */
-const MR = { blob:null, name:'', buf:null, src:null, gain:null };
+const MR = { blob:null, name:'', buf:null, srcs:[], gain:null };
+async function setMR(blob, name){
+  MR.blob = blob; MR.name = name; MR.buf = null;
+  try { await dbTx('readwrite', s => s.put({ id:'cur', blob, name }), 'mr'); } catch(err){ alert('반주를 저장하지 못했어요. 이번에만 쓸 수 있어요.'); }
+  $('#mrUse').checked = true; saveSettings(); mrInfo();
+}
 function parseTime(v){
   v = String(v).trim().replace(',', '.'); if (!v) return 0;
   const p = v.split(':').map(Number);
@@ -746,10 +794,7 @@ async function mrBuffer(){
 }
 $('#mrFile').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
-  MR.blob = f; MR.name = f.name.replace(/\.[^.]+$/, ''); MR.buf = null;
-  try { await dbTx('readwrite', s => s.put({ id:'cur', blob:f, name:MR.name }), 'mr'); } catch(err){ alert('반주를 저장하지 못했어요. 이번에만 쓸 수 있어요.'); }
-  $('#mrUse').checked = true; saveSettings();
-  mrInfo(); e.target.value = '';
+  await setMR(f, f.name.replace(/\.[^.]+$/, '')); e.target.value = '';
 });
 $('#mrClear').onclick = async () => {
   MR.blob = null; MR.buf = null; MR.name = '';
@@ -761,6 +806,29 @@ document.querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
 });
 $('#mrOffset').addEventListener('change', () => { $('#mrOffset').value = fmtTime(parseTime($('#mrOffset').value)); saveSettings(); });
 loadMR();
+
+/* ---------- 구간 반복 ---------- */
+const BAR = 4;   // 한 마디 = 4박 (악보 첫 음부터 셈)
+function scoreBeats(){ return S.score ? S.score.notes.reduce((a, n) => a + n.dur, 0) : 0; }
+function loopRange(){
+  const bars = Math.max(1, Math.ceil(scoreBeats() / BAR));
+  let a = Math.min(Math.max(1, Math.round(+$('#loopStart').value || 1)), bars);
+  let len = Math.min(Math.max(1, Math.round(+$('#loopLen').value || 4)), bars - a + 1);
+  $('#loopStart').value = a; $('#loopLen').value = len; $('#loopStart').max = bars;
+  return { a, len, bars, b0:(a - 1) * BAR, b1:(a - 1 + len) * BAR };
+}
+function loopInfo(){
+  $('#loopBox').hidden = !$('#loopOn').checked;
+  if (!S.score){ $('#loopInfo').textContent = '먼저 악보를 불러와 주세요.'; return; }
+  const r = loopRange(), spb = 60 / (+$('#scoreBpm').value || 90), off = parseTime($('#mrOffset').value);
+  const tr = +$('#transpose').value || 0;
+  let t = 0; const first = [];
+  for (const n of S.score.notes){ if (t >= r.b0 && t < r.b1 && n.midi != null && first.length < 6) first.push(okLabel(n.midi + tr).replace(/^\d옥 /, '')); t += n.dur; }
+  $('#loopInfo').innerHTML = `<b>${r.a}~${r.a + r.len - 1}마디</b> (전체 ${r.bars}마디) · 원곡 <b>${fmtTime(off + r.b0 * spb)} ~ ${fmtTime(off + r.b1 * spb)}</b><br>첫 음: ${first.join(' ') || '(쉼)'} …`;
+}
+document.querySelectorAll('[data-loop]').forEach(b => b.onclick = () => { $('#loopStart').value = +$('#loopStart').value + +b.dataset.loop; loopInfo(); });
+document.querySelectorAll('[data-looplen]').forEach(b => b.onclick = () => { $('#loopLen').value = +$('#loopLen').value + +b.dataset.looplen; loopInfo(); });
+['loopOn', 'loopStart', 'loopLen', 'scoreBpm', 'mrOffset', 'transpose'].forEach(id => $('#' + id).addEventListener('change', loopInfo));
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 function recFileName(r){
   const d = new Date(r.id), p = n => String(n).padStart(2, '0');
@@ -860,6 +928,7 @@ function parseText(src){
     if (mm){ bpm = +mm[2]; continue; }
     const om = line.match(/^\s*(반주|offset|start)\s*[=:]\s*([\d:.]+)/i);
     if (om){ offset = parseTime(om[2]); continue; }
+    if (/^\s*(제목|title|반주파일|audio)\s*=/i.test(line)) continue;
     for (const tok of line.split(/[\s,|]+/).filter(Boolean)){
       if (/^-+$/.test(tok)){ if (notes.length) notes[notes.length - 1].dur += tok.length; continue; }
       let r = tok.match(/^(R|r|쉼|_)(?::([\d./]+))?$/);
@@ -1007,6 +1076,7 @@ function setScore(notes, name, bpm){
   const lo = Math.min(...ps.map(n => n.midi)) + tr, hi = Math.max(...ps.map(n => n.midi)) + tr;
   const beats = notes.reduce((a, n) => a + n.dur, 0);
   $('#scoreInfo').innerHTML = `<b>${name}</b> 불러옴<br>음 <b>${ps.length}개</b> · 음역 <b>${okLabel(lo)}</b>(${sciLabel(lo)}) ~ <b>${okLabel(hi)}</b>(${sciLabel(hi)})${tr ? ` · 조옮김 ${tr > 0 ? '+' : ''}${tr}` : ''}<br>${Math.round(beats)}박 · 템포 ${$('#scoreBpm').value}`;
+  loopInfo();
 }
 function parseFromText(silent){
   const r = parseText($('#scoreText').value);
@@ -1028,10 +1098,21 @@ $('#file').addEventListener('change', async e => {
   try {
     const buf = await f.arrayBuffer(); let r;
     if (/\.txt$/i.test(f.name)){
-      const txt = new TextDecoder().decode(buf); $('#scoreText').value = txt; saveSettings();
+      let txt = new TextDecoder().decode(buf);
+      const am = txt.match(/^[ \t]*(반주파일|audio)[ \t]*=[ \t]*(data:[^\s]+)[ \t]*\r?$/m);
+      if (am){                                   // 연습 파일: 반주 소리가 들어 있음
+        const blob = await (await fetch(am[2])).blob();
+        const tm = txt.match(/^[ \t]*(제목|title)[ \t]*=[ \t]*(.+?)[ \t]*\r?$/m);
+        await setMR(blob, tm ? tm[2] : f.name.replace(/\.[^.]+$/, ''));
+        txt = txt.replace(am[0], '');
+        $('#mrIntro').checked = true;
+      }
+      $('#scoreText').value = txt; saveSettings();
       const t = parseText(txt); $('#partWrap').hidden = true; fileParts = null;
       if (t.offset != null){ $('#mrOffset').value = fmtTime(t.offset); saveSettings(); }
-      setScore(t.notes, f.name.replace(/\.[^.]+$/, ''), t.bpm); S.mode = 'score'; return;
+      setScore(t.notes, f.name.replace(/\.[^.]+$/, ''), t.bpm); S.mode = 'score'; loopInfo();
+      if (am) $('#scoreInfo').innerHTML += '<br>🎵 반주도 함께 들어왔어요. 첫 음 시간 ' + $('#mrOffset').value;
+      return;
     }
     if (/\.midi?$/i.test(f.name)) r = parseMidi(buf);
     else if (/\.mxl$/i.test(f.name)) r = parseMusicXML(await unzipMXL(buf));
